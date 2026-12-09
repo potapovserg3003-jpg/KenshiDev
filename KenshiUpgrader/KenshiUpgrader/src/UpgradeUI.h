@@ -4,12 +4,12 @@
 #include "GameBridge.h"
 #include <vector>
 
-namespace MyGUI { class Window; class ListBox; class EditBox; class ImageBox; class StaticText; class Button; }
+namespace MyGUI { class Window; class ListBox; class EditBox; class ImageBox; class TextBox; class Button; class Widget; }
 
 class UpgradeUI
 {
 public:
-    UpgradeUI();  // Добавлен конструктор
+    UpgradeUI();
     void Create();
     void OnFrame();
     void SetVisible(bool v);
@@ -20,17 +20,17 @@ private:
     void RefreshTargets();
     void OnSourceSel(MyGUI::ListBox* sender, size_t index);
     void OnFilterChanged(MyGUI::EditBox* sender);
-    void OnUpgradeClick(MyGUI::Button* sender);
+    void OnUpgradeClick(MyGUI::Widget* sender);
     void UpdateChanceLabel();
 
-    MyGUI::Window*     m_window;
-    MyGUI::ListBox*    m_sources;
-    MyGUI::ListBox*    m_targets;
-    MyGUI::EditBox*    m_filter;
-    MyGUI::ImageBox*   m_wheel;
-    MyGUI::StaticText* m_chance;
-    MyGUI::StaticText* m_result;
-    MyGUI::Button*     m_upgradeBtn;
+    MyGUI::Window*   m_window;
+    MyGUI::ListBox*  m_sources;
+    MyGUI::ListBox*  m_targets;
+    MyGUI::EditBox*  m_filter;
+    MyGUI::ImageBox* m_wheel;
+    MyGUI::TextBox*  m_chance;
+    MyGUI::TextBox*  m_result;
+    MyGUI::Button*   m_upgradeBtn;
 
     std::vector<SourceEntry> m_src;
     std::vector<TargetEntry> m_tgt;

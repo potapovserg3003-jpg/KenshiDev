@@ -1,43 +1,34 @@
 #include <windows.h>
-#include <KenshiLib.h>
-#include <kenshi/Globals.h>
-#include <kenshi/GameWorld.h>
+#include <core/Functions.h>      // KenshiLib::AddHook, GetRealAddress
+#include <mygui/MyGUI_Gui.h>     // MyGUI::Gui::getInstancePtr()
+#include <kenshi/Globals.h>      // ou
 #include <kenshi/PlayerInterface.h>
 #include "UpgradeUI.h"
 
-#ifdef _MSC_VER
-#define snprintf _snprintf
-#endif
-
-void(__thiscall* PlayerInterface_update_orig)(PlayerInterface*) = nullptr;
+// PlayerInterface::update НЕ виртуальный (RVA = 0x8003C0), хук через GetRealAddress работает
+typedef void (__thiscall *PI_update_t)(PlayerInterface*);
+static PI_update_t g_orig_update = nullptr;
 static UpgradeUI g_ui;
-static bool g_uiInitialized = false;
+static bool g_uiCreated = false;
 
-void __thiscall PlayerInterface_update_hook(PlayerInterface* self)
+static void __thiscall PI_update_hook(PlayerInterface* self)
 {
-    // 1. Выполняем оригинальную логику игры
-    PlayerInterface_update_orig(self);
-    
-    // 2. Ленивая инициализация UI, когда MyGUI точно готов (безопаснее, чем хук TitleScreen)
-    if (!g_uiInitialized && MyGUI::Gui::getInstancePtr())
+    if (g_orig_update) g_orig_update(self);
+
+    // Ленивая инициализация UI, когда MyGUI готова
+    if (!g_uiCreated && MyGUI::Gui::getInstancePtr())
     {
         g_ui.Create();
-        g_uiInitialized = true;
+        g_uiCreated = true;
     }
-    
-    // 3. Обновляем наш интерфейс (обработка F1 и анимация)
     g_ui.OnFrame();
 }
 
 __declspec(dllexport) void startPlugin()
 {
-    // Хукаем обновление игрового интерфейса
-    KenshiLib::AddHook(KenshiLib::GetRealAddress(&PlayerInterface::update),
-                       PlayerInterface_update_hook, &PlayerInterface_update_orig);
+    intptr_t addr = KenshiLib::GetRealAddress(&PlayerInterface::update);
+    if (addr)
+        KenshiLib::AddHook((void*)addr, (void*)PI_update_hook, (void**)&g_orig_update);
 }
 
-BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID)
-{
-    return reason == DLL_PROCESS_ATTACH || reason == DLL_THREAD_ATTACH
-        || reason == DLL_THREAD_DETACH || reason == DLL_PROCESS_DETACH;
-}
+BOOL WINAPI DllMain(HINSTANCE, DWORD, LPVOID) { return TRUE; }

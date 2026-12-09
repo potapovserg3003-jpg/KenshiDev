@@ -25,17 +25,13 @@
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <Optimization>MaxSpeed</Optimization>
-      <FunctionLevelLinking>true</FunctionLevelLinking>
-      <IntrinsicFunctions>true</IntrinsicFunctions>
-      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
-      <AdditionalIncludeDirectories>C:\KenshiDev\KenshiLib-RE_Kenshi_mods\Include;C:\boost_1_60_0;C:\KenshiDev\KenshiLib-RE_Kenshi_mods\Include\mygui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
+      <AdditionalIncludeDirectories>   C:\KenshiDev\KenshiDev\KenshiLib-RE_Kenshi_mods\Include;C:\boost_1_60_0</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <GenerateDebugInformation>false</GenerateDebugInformation>
-      <EnableCOMDATFolding>true</EnableCOMDATFolding>
-      <OptimizeReferences>true</OptimizeReferences>
-      <AdditionalDependencies>KenshiLib.lib;OgreMain.lib;%(AdditionalDependencies)</AdditionalDependencies>
-      <AdditionalLibraryDirectories>C:\KenshiDev\KenshiLib-RE_Kenshi_mods\Libraries;C:\Program Files (x86)\Steam\steamapps\common\Kenshi;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>KenshiLib.lib;OgreMain_x64.lib;MyGUIEngine_x64.lib;user32.lib</AdditionalDependencies>
+      <AdditionalLibraryDirectories>C:\KenshiDev\KenshiDev\KenshiLib-RE_Kenshi_mods\Libraries;C:\KenshiDev\KenshiDev\KenshiLib-RE_Kenshi_mods\Libraries\ogre;C:\KenshiDev\KenshiDev\KenshiLib-RE_Kenshi_mods\Libraries\mygui</AdditionalLibraryDirectories>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
