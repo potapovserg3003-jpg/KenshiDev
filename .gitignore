@@ -1,0 +1,24 @@
+# Визуальная студия
+*.suo
+*.user
+*.sln.docstates
+.vs/
+ipch/
+
+# Результаты сборки
+x64/
+Debug/
+Release/
+*.dll
+*.exe
+*.lib
+*.obj
+*.pdb
+*.ilk
+
+# Boost (он огромный, не нужен в репо)
+boost_1_60_0/
+
+# Системные файлы
+Thumbs.db
+Desktop.ini
