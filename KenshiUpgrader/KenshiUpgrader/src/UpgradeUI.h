@@ -2,7 +2,6 @@
 #include "WheelTexture.h"
 #include "GameBridge.h"
 #include "UpgradeLogic.h"
-
 #include <vector>
 
 namespace MyGUI { class Window; class ListBox; class EditBox; class ImageBox; class TextBox; class Button; class Widget; }
@@ -19,20 +18,19 @@ public:
 private:
     void OnCloseClick(MyGUI::WidgetPtr sender);
     void OnUpgradeClick(MyGUI::WidgetPtr sender);
-    void RefreshSources();
-    void RefreshTargets();
     void OnSourceSel(MyGUI::ListBox* sender, size_t index);
+    void OnTargetSel(MyGUI::ListBox* sender, size_t index);
     void OnFilterChanged(MyGUI::EditBox* sender);
     void UpdateChanceLabel();
-    // в private:
-    void OnTargetSel(MyGUI::ListBox* sender, size_t index);
+    void RefreshSources();
+    void RefreshTargets();
 
     MyGUI::Window* m_window;
     MyGUI::ListBox* m_sources;
     MyGUI::ListBox* m_targets;
     MyGUI::EditBox* m_filter;
     MyGUI::ImageBox* m_wheel;
-    MyGUI::TextBox* m_chance;
+    MyGUI::Button* m_chanceBtn;
     MyGUI::TextBox* m_result;
     MyGUI::Button* m_upgradeBtn;
 
@@ -45,6 +43,7 @@ private:
     bool  m_visible;
     bool  m_spinning;
     bool  m_wheelReady;
+    bool  m_showResultOnButton;  // <-- НОВОЕ
     float m_spinT;
     SpinResult m_spin;
     unsigned int m_seed;

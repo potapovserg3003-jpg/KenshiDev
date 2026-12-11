@@ -43,9 +43,9 @@ VOID CALLBACK UpgradeUITimerProc(HWND hwnd, UINT uMsg, UINT_PTR idEvent, DWORD d
 
 UpgradeUI::UpgradeUI()
     : m_window(nullptr), m_sources(nullptr), m_targets(nullptr), m_filter(nullptr)
-    , m_wheel(nullptr), m_chance(nullptr), m_result(nullptr), m_upgradeBtn(nullptr)
+    , m_wheel(nullptr), m_chanceBtn(nullptr), m_result(nullptr), m_upgradeBtn(nullptr)
     , m_srcSel((size_t)-1), m_tgtSel((size_t)-1)
-    , m_visible(false), m_spinning(false), m_wheelReady(false), m_spinT(0.0f)
+    , m_visible(false), m_spinning(false), m_wheelReady(false), m_showResultOnButton(false), m_spinT(0.0f)
     , m_seed(0), m_lastTick(0)
 {
     m_spin.startDeg = 0; m_spin.endDeg = 0; m_spin.duration = 2.5f; m_spin.win = false;
@@ -58,6 +58,8 @@ void UpgradeUI::Create()
     MyGUI::Gui* g = MyGUI::Gui::getInstancePtr();
     if (!g) { DebugLog("KenshiUpgrader: MyGUI not ready"); return; }
 
+    DebugLog("KenshiUpgrader: creating window");
+
     m_window = g->createWidgetReal<MyGUI::Window>(
         "Kenshi_WindowCX", 0.2f, 0.1f, 0.6f, 0.8f,
         MyGUI::Align::Default, "Window", "UpgradeWindow");
@@ -65,8 +67,9 @@ void UpgradeUI::Create()
     m_window->setVisible(false);
 
     MyGUI::Widget* client = m_window->getClientWidget();
-    if (!client) return;
+    if (!client) { DebugLog("KenshiUpgrader: client NULL"); return; }
 
+    // Заголовки списков
     client->createWidgetReal<MyGUI::TextBox>(
         "Kenshi_TextBox", 0.02f, 0.01f, 0.45f, 0.03f, MyGUI::Align::Default, "Overlapped"
     )->setCaption("1. Item to upgrade");
@@ -74,6 +77,7 @@ void UpgradeUI::Create()
         "Kenshi_TextBox", 0.52f, 0.01f, 0.45f, 0.03f, MyGUI::Align::Default, "Overlapped"
     )->setCaption("2. Target item (pricier)");
 
+    // Списки
     m_sources = client->createWidgetReal<MyGUI::ListBox>(
         "Kenshi_ListBox", 0.02f, 0.05f, 0.45f, 0.50f, MyGUI::Align::Default, "Overlapped");
     m_sources->eventListChangePosition += MyGUI::newDelegate(this, &UpgradeUI::OnSourceSel);
@@ -84,14 +88,15 @@ void UpgradeUI::Create()
 
     m_targets = client->createWidgetReal<MyGUI::ListBox>(
         "Kenshi_ListBox", 0.52f, 0.09f, 0.45f, 0.46f, MyGUI::Align::Default, "Overlapped");
-    m_targets->eventListChangePosition += MyGUI::newDelegate(this, &UpgradeUI::OnTargetSel); // <-- НОВОЕ
+    m_targets->eventListChangePosition += MyGUI::newDelegate(this, &UpgradeUI::OnTargetSel);
 
-    // Колесо: квадратное, по горизонтали по центру клиента
+    // ===== КОЛЕСО — АБСОЛЮТНЫЕ КООРДИНАТЫ (квадратное) =====
     int cw = client->getWidth();
     int ch = client->getHeight();
-    int sz = 200;
+    int sz = 200;  // квадрат 200x200
     int wheelX = (cw - sz) / 2;
-    int wheelY = (int)(ch * 0.52f);
+    int wheelY = (int)(ch * 0.62f);
+
     if (m_wheelTex.Init())
     {
         m_wheel = client->createWidget<MyGUI::ImageBox>(
@@ -101,35 +106,42 @@ void UpgradeUI::Create()
             m_wheel->setImageTexture("KenshiUpgraderWheel");
             m_wheelReady = true;
             m_wheelTex.Redraw(0.0f, 0.0f);
+            DebugLog("KenshiUpgrader: wheel created (square)");
         }
     }
 
-    // Текст шанса — СРАЗУ ПОД колесом (абсолютные координаты)
-    int txtY = wheelY + sz + 4;
-    m_chance = client->createWidget<MyGUI::TextBox>(
-        "Kenshi_TextBox", wheelX, txtY, sz, 24, MyGUI::Align::Default, "Overlapped");
-    m_chance->setCaption("Chance: --");
+    // ===== КНОПКА-ШАНС — над кнопкой UPGRADE =====
+    m_chanceBtn = client->createWidgetReal<MyGUI::Button>(
+        "Kenshi_Button1", 0.35f, 0.86f, 0.30f, 0.05f, MyGUI::Align::Default, "Overlapped");
+    m_chanceBtn->setCaption("Chance: --");
+    m_chanceBtn->setEnabled(false);  // кнопка неактивна (только для отображения)
+    DebugLog("KenshiUpgrader: chance button created");
 
+    // Результат
     m_result = client->createWidgetReal<MyGUI::TextBox>(
-        "Kenshi_TextBox", 0.02f, 0.90f, 0.96f, 0.05f, MyGUI::Align::Default, "Overlapped");
+        "Kenshi_TextBox", 0.02f, 0.92f, 0.96f, 0.04f, MyGUI::Align::Default, "Overlapped");
 
+    // Кнопка UPGRADE
     m_upgradeBtn = client->createWidgetReal<MyGUI::Button>(
-        "Kenshi_Button1", 0.40f, 0.94f, 0.20f, 0.05f, MyGUI::Align::Default, "Overlapped");
+        "Kenshi_Button1", 0.40f, 0.95f, 0.20f, 0.04f, MyGUI::Align::Default, "Overlapped");
     m_upgradeBtn->setCaption("UPGRADE");
     m_upgradeBtn->eventMouseButtonClick += MyGUI::newDelegate(this, &UpgradeUI::OnUpgradeClick);
 
+    // Кнопка закрытия
     MyGUI::Button* closeBtn = client->createWidgetReal<MyGUI::Button>(
         "Kenshi_Button1", 0.92f, 0.01f, 0.06f, 0.03f, MyGUI::Align::Default, "Overlapped");
     closeBtn->setCaption("X");
     closeBtn->eventMouseButtonClick += MyGUI::newDelegate(this, &UpgradeUI::OnCloseClick);
 
     SetTimer(NULL, UPGRADE_UI_TIMER_ID, 16, UpgradeUITimerProc);
+    DebugLog("KenshiUpgrader: window fully created");
 }
 
 void UpgradeUI::OnTargetSel(MyGUI::ListBox*, size_t index)
 {
     m_tgtSel = index;
-    UpdateChanceLabel();   // <-- теперь шанс и колесо обновляются при выборе ЦЕЛИ
+    m_showResultOnButton = false;  // <-- НОВОЕ
+    UpdateChanceLabel();
 }
 
 void UpgradeUI::SetVisible(bool v)
@@ -219,6 +231,16 @@ void UpgradeUI::OnFrame()
                 bool ok = GameBridge::PerformUpgrade(m_src[m_srcSel].owner, m_src[m_srcSel].item,
                     m_tgt[m_tgtSel].def, m_spin.win);
                 if (m_result) m_result->setCaption(m_spin.win ? (ok ? "SUCCESS!" : "No room!") : "FAILED. Item destroyed.");
+
+                // <-- НОВОЕ: показываем результат на кнопке шанса
+                if (m_chanceBtn)
+                {
+                    m_chanceBtn->setCaption(m_spin.win ? "SUCCESS!" : "FAILED");
+                    m_chanceBtn->setTextColour(MyGUI::Colour(m_spin.win ? 0.0f : 1.0f,
+                        m_spin.win ? 1.0f : 0.0f,
+                        0.0f, 1.0f));
+                }
+                m_showResultOnButton = true;
             }
             RefreshSources();
         }
@@ -267,6 +289,7 @@ void UpgradeUI::RefreshTargets()
 void UpgradeUI::OnSourceSel(MyGUI::ListBox*, size_t index)
 {
     m_srcSel = index;
+    m_showResultOnButton = false;  // <-- НОВОЕ
     RefreshTargets();
     UpdateChanceLabel();
 }
@@ -275,21 +298,44 @@ void UpgradeUI::OnFilterChanged(MyGUI::EditBox*) { RefreshTargets(); }
 
 void UpgradeUI::UpdateChanceLabel()
 {
-    if (!m_chance) return;
+    if (!m_chanceBtn) return;
+
+    // Если только что показали результат — не перезаписываем
+    if (m_showResultOnButton)
+    {
+        m_showResultOnButton = false;  // сбрасываем для следующего раза
+        return;
+    }
+
     size_t ti = (size_t)-1;
-    if (m_targets) { try { ti = m_targets->getIndexSelected(); } catch (...) { ti = (size_t)-1; } }
+    if (m_targets)
+    {
+        try { ti = m_targets->getIndexSelected(); }
+        catch (...) { ti = (size_t)-1; }
+    }
     m_tgtSel = ti;
 
     if (m_srcSel < m_src.size() && ti < m_tgt.size())
     {
-        float ch = ComputeChance((float)GameBridge::PriceOf(m_src[m_srcSel].item), m_tgt[ti].price);
-        char buf[64]; snprintf(buf, sizeof(buf), "Chance: %d%%", (int)(ch * 100.0f + 0.5f));
-        m_chance->setCaption(buf);
-        if (m_wheelReady) m_wheelTex.Redraw(ch, 0.0f);   // сектор показывает шанс сразу
+        float ch = ComputeChance(
+            (float)GameBridge::PriceOf(m_src[m_srcSel].item),
+            m_tgt[ti].price
+        );
+        char buf[64];
+        snprintf(buf, sizeof(buf), "Chance: %d%%", (int)(ch * 100.0f + 0.5f));
+        m_chanceBtn->setCaption(buf);
+        m_chanceBtn->setTextColour(MyGUI::Colour(1.0f, 0.9f, 0.0f, 1.0f));  // жёлтый
+
+        if (m_wheelReady)
+            m_wheelTex.Redraw(ch, 0.0f);
+
+        DebugLog("KenshiUpgrader: chance updated to " + std::string(buf));
     }
     else
     {
-        m_chance->setCaption("Chance: --");
-        if (m_wheelReady) m_wheelTex.Redraw(0.0f, 0.0f);
+        m_chanceBtn->setCaption("Chance: --");
+        m_chanceBtn->setTextColour(MyGUI::Colour(0.7f, 0.7f, 0.7f, 1.0f));  // серый
+        if (m_wheelReady)
+            m_wheelTex.Redraw(0.0f, 0.0f);
     }
 }
