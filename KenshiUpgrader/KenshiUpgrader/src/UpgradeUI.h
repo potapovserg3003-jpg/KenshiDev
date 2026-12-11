@@ -1,7 +1,8 @@
 #pragma once
 #include "WheelTexture.h"
-#include "UpgradeLogic.h"
 #include "GameBridge.h"
+#include "UpgradeLogic.h"
+
 #include <vector>
 
 namespace MyGUI { class Window; class ListBox; class EditBox; class ImageBox; class TextBox; class Button; class Widget; }
@@ -16,21 +17,24 @@ public:
     bool IsVisible() const { return m_visible; }
 
 private:
+    void OnCloseClick(MyGUI::WidgetPtr sender);
+    void OnUpgradeClick(MyGUI::WidgetPtr sender);
     void RefreshSources();
     void RefreshTargets();
     void OnSourceSel(MyGUI::ListBox* sender, size_t index);
     void OnFilterChanged(MyGUI::EditBox* sender);
-    void OnUpgradeClick(MyGUI::Widget* sender);
     void UpdateChanceLabel();
+    // в private:
+    void OnTargetSel(MyGUI::ListBox* sender, size_t index);
 
-    MyGUI::Window*   m_window;
-    MyGUI::ListBox*  m_sources;
-    MyGUI::ListBox*  m_targets;
-    MyGUI::EditBox*  m_filter;
+    MyGUI::Window* m_window;
+    MyGUI::ListBox* m_sources;
+    MyGUI::ListBox* m_targets;
+    MyGUI::EditBox* m_filter;
     MyGUI::ImageBox* m_wheel;
-    MyGUI::TextBox*  m_chance;
-    MyGUI::TextBox*  m_result;
-    MyGUI::Button*   m_upgradeBtn;
+    MyGUI::TextBox* m_chance;
+    MyGUI::TextBox* m_result;
+    MyGUI::Button* m_upgradeBtn;
 
     std::vector<SourceEntry> m_src;
     std::vector<TargetEntry> m_tgt;
@@ -40,6 +44,7 @@ private:
     WheelTexture m_wheelTex;
     bool  m_visible;
     bool  m_spinning;
+    bool  m_wheelReady;
     float m_spinT;
     SpinResult m_spin;
     unsigned int m_seed;

@@ -27,11 +27,13 @@
       <Optimization>MaxSpeed</Optimization>
       <RuntimeLibrary>MultiThreadedDLL</RuntimeLibrary>
       <AdditionalIncludeDirectories>   C:\KenshiDev\KenshiDev\KenshiLib-RE_Kenshi_mods\Include;C:\boost_1_60_0</AdditionalIncludeDirectories>
+      <WholeProgramOptimization>true</WholeProgramOptimization>
     </ClCompile>
     <Link>
       <GenerateDebugInformation>false</GenerateDebugInformation>
       <AdditionalDependencies>KenshiLib.lib;OgreMain_x64.lib;MyGUIEngine_x64.lib;user32.lib</AdditionalDependencies>
       <AdditionalLibraryDirectories>C:\KenshiDev\KenshiDev\KenshiLib-RE_Kenshi_mods\Libraries;C:\KenshiDev\KenshiDev\KenshiLib-RE_Kenshi_mods\Libraries\ogre;C:\KenshiDev\KenshiDev\KenshiLib-RE_Kenshi_mods\Libraries\mygui</AdditionalLibraryDirectories>
+      <LinkTimeCodeGeneration>UseLinkTimeCodeGeneration</LinkTimeCodeGeneration>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>

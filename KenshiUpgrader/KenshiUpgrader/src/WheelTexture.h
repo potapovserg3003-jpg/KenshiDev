@@ -1,17 +1,15 @@
 #pragma once
-#include <string>
+#include <cstring>
 
-// Динамическая Ogre-текстура 256x256 с рулеткой:
-// чёрное кольцо, зелёная зона победы (доля круга = chance),
-// оранжевая стрелка под углом needleDeg (0 = вверх, по часовой).
 class WheelTexture
 {
 public:
+    WheelTexture();
     bool Init();
-    void Redraw(float chance, float needleDeg);
-    const std::string& GetName() const { return m_name; }
+    // rotation — угол поворота сектора (градусы), указатель всегда сверху
+    void Redraw(float chance, float rotation);
 
 private:
-    std::string m_name;
-    unsigned int m_pixels[256 * 256];
+    char m_name[64];
+    unsigned char m_pixels[256 * 256 * 4];
 };

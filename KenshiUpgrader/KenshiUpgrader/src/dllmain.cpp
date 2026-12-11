@@ -1,34 +1,47 @@
-#include <windows.h>
-#include <core/Functions.h>      // KenshiLib::AddHook, GetRealAddress
-#include <mygui/MyGUI_Gui.h>     // MyGUI::Gui::getInstancePtr()
-#include <kenshi/Globals.h>      // ou
+#include <Debug.h>
+#include <kenshi/gui/TitleScreen.h>
+#include <kenshi/Globals.h>
+#include <kenshi/GameWorld.h>
 #include <kenshi/PlayerInterface.h>
+#include <kenshi/Character.h>
+#include <mygui/MyGUI_Gui.h>
+#include <mygui/MyGUI_Window.h>
+#include <mygui/MyGUI_Button.h>
+#include <mygui/MyGUI_Delegate.h>
+#include <core/Functions.h>
+#define WIN32_LEAN_AND_MEAN
+#include <Windows.h>
+
 #include "UpgradeUI.h"
 
-// PlayerInterface::update НЕ виртуальный (RVA = 0x8003C0), хук через GetRealAddress работает
-typedef void (__thiscall *PI_update_t)(PlayerInterface*);
-static PI_update_t g_orig_update = nullptr;
 static UpgradeUI g_ui;
 static bool g_uiCreated = false;
 
-static void __thiscall PI_update_hook(PlayerInterface* self)
+TitleScreen* (*TitleScreen_orig)(TitleScreen*) = NULL;
+TitleScreen* TitleScreen_hook(TitleScreen* thisptr)
 {
-    if (g_orig_update) g_orig_update(self);
+    TitleScreen* titleScreen = TitleScreen_orig(thisptr);
 
-    // Ленивая инициализация UI, когда MyGUI готова
-    if (!g_uiCreated && MyGUI::Gui::getInstancePtr())
+    if (!g_uiCreated)
     {
         g_ui.Create();
         g_uiCreated = true;
+        DebugLog("KenshiUpgrader: UI created via TitleScreen hook");
     }
-    g_ui.OnFrame();
+    return titleScreen;
 }
 
 __declspec(dllexport) void startPlugin()
 {
-    intptr_t addr = KenshiLib::GetRealAddress(&PlayerInterface::update);
-    if (addr)
-        KenshiLib::AddHook((void*)addr, (void*)PI_update_hook, (void**)&g_orig_update);
+    DebugLog("KenshiUpgrader: startPlugin called");
+    if (KenshiLib::SUCCESS != KenshiLib::AddHook(
+        KenshiLib::GetRealAddress(&TitleScreen::_CONSTRUCTOR),
+        TitleScreen_hook, &TitleScreen_orig))
+    {
+        ErrorLog("KenshiUpgrader: Could not add hook!");
+    }
+    else
+    {
+        DebugLog("KenshiUpgrader: TitleScreen hook SUCCESS");
+    }
 }
-
-BOOL WINAPI DllMain(HINSTANCE, DWORD, LPVOID) { return TRUE; }

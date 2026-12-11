@@ -1,53 +1,56 @@
 #include "UpgradeLogic.h"
+#include <cmath>
 
-#ifdef _MSC_VER
-#define snprintf _snprintf
-#endif
-
-static unsigned int NextRand(unsigned int* s)
+float ComputeChance(float srcPrice, float tgtPrice)
 {
-    // xorshift32 — своё RNG, не зависит от CRT и состояния игры
-    unsigned int x = *s;
-    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
-    *s = x;
-    return x;
+    if (tgtPrice <= 0.0f) return 0.05f;
+    float ratio = srcPrice / tgtPrice;
+    float ch = 0.05f + 0.70f * ratio;
+    if (ch > 0.75f) ch = 0.75f;
+    if (ch < 0.05f) ch = 0.05f;
+    return ch;
 }
 
-static float Rand01(unsigned int* s)
+static inline float rand01(unsigned int* seed)
 {
-    return (float)(NextRand(s) & 0xFFFFFF) / 16777216.0f;
+    *seed = (*seed) * 1103515245u + 12345u;
+    return (float)((*seed >> 16) & 0x7fff) / 32767.0f;
 }
 
-SpinResult SimulateSpin(float chance, unsigned int* seedState)
+SpinResult SimulateSpin(float chance, unsigned int* seed)
 {
-    if (*seedState == 0) *seedState = 0x12345678u;
-
     SpinResult r;
-    r.win = Rand01(seedState) < chance;
-    r.startDeg = 0.0f;
-
-    float sweep = 360.0f * (chance < 0.0f ? 0.0f : (chance > 0.75f ? 0.75f : chance));
-    float target;
-    if (r.win)
-    {
-        float lo = 1.0f, hi = sweep - 1.0f;
-        target = (hi <= lo) ? sweep * 0.5f : lo + Rand01(seedState) * (hi - lo);
-    }
-    else
-    {
-        float lo = sweep + 1.0f, hi = 359.0f;
-        target = (hi <= lo) ? sweep + (360.0f - sweep) * 0.5f : lo + Rand01(seedState) * (hi - lo);
-    }
-
-    r.endDeg = 360.0f * 5.0f + target; // 5 полных оборотов + доводка
     r.duration = 2.5f;
+    float sweep = 360.0f * chance;
+    bool win = (rand01(seed) < chance);
+    r.win = win;
+
+    float target;
+    if (win)
+        target = (360.0f - sweep) + rand01(seed) * (sweep - 1.0f);
+    else
+        target = sweep + rand01(seed) * (360.0f - sweep - 1.0f);
+
+    target = fmodf(target, 360.0f);
+    if (target < 0) target += 360.0f;
+
+    r.startDeg = 0.0f;
+    r.endDeg = 360.0f * 5.0f + target;
     return r;
 }
 
 float EaseOutCubic(float t)
 {
-    if (t < 0.0f) t = 0.0f;
-    if (t > 1.0f) t = 1.0f;
+    if (t < 0) t = 0; if (t > 1) t = 1;
     float u = 1.0f - t;
     return 1.0f - u * u * u;
+}
+
+const char* QualityName(float q)
+{
+    if (q < 0.2f) return "Poor";
+    if (q < 0.4f) return "Normal";
+    if (q < 0.6f) return "Good";
+    if (q < 0.8f) return "Excellent";
+    return "Master";
 }

@@ -2,12 +2,14 @@
 #define snprintf _snprintf
 #endif
 
-#include "UpgradeUI.h"
-#include "Quality.h"
-#include <windows.h>
-#include <cstdio>
-
-// --- полные определения MyGUI-виджетов (вместо общего MyGUI.h) ---
+#include <Debug.h>
+#include <kenshi/Globals.h>
+#include <kenshi/GameWorld.h>
+#include <kenshi/PlayerInterface.h>
+#include <kenshi/Character.h>
+#include <kenshi/Item.h>
+#include <kenshi/GameData.h>
+#include <kenshi/Inventory.h>
 #include <mygui/MyGUI_Gui.h>
 #include <mygui/MyGUI_Window.h>
 #include <mygui/MyGUI_ListBox.h>
@@ -17,76 +19,190 @@
 #include <mygui/MyGUI_Button.h>
 #include <mygui/MyGUI_Widget.h>
 #include <mygui/MyGUI_Align.h>
+#include <mygui/MyGUI_Delegate.h>
+#include <core/Functions.h>
+#define WIN32_LEAN_AND_MEAN
+#include <Windows.h>
+#include "UpgradeLogic.h"
+#include "UpgradeUI.h"
+#include "Quality.h"
+#include <cstdio>
+#include <string>
 
-// --- полные определения типов Kenshi (Item, GameData) ---
-#include <kenshi/Item.h>
-#include <kenshi/GameData.h>
-#include <kenshi/Character.h>
-#include <kenshi/Inventory.h>
+#define UPGRADE_UI_TIMER_ID 1001
+
+static UpgradeUI* g_uiInstance = nullptr;
+
+VOID CALLBACK UpgradeUITimerProc(HWND hwnd, UINT uMsg, UINT_PTR idEvent, DWORD dwTime)
+{
+    if (g_uiInstance)
+    {
+        g_uiInstance->OnFrame();
+    }
+}
 
 UpgradeUI::UpgradeUI()
     : m_window(nullptr), m_sources(nullptr), m_targets(nullptr), m_filter(nullptr)
     , m_wheel(nullptr), m_chance(nullptr), m_result(nullptr), m_upgradeBtn(nullptr)
     , m_srcSel((size_t)-1), m_tgtSel((size_t)-1)
-    , m_visible(false), m_spinning(false), m_spinT(0.0f)
+    , m_visible(false), m_spinning(false), m_wheelReady(false), m_spinT(0.0f)
     , m_seed(0), m_lastTick(0)
 {
     m_spin.startDeg = 0; m_spin.endDeg = 0; m_spin.duration = 2.5f; m_spin.win = false;
+    g_uiInstance = this;
 }
 
 void UpgradeUI::Create()
 {
     if (m_window) return;
     MyGUI::Gui* g = MyGUI::Gui::getInstancePtr();
-    if (!g) return;
+    if (!g) { DebugLog("KenshiUpgrader: MyGUI not ready"); return; }
 
-    m_window = g->createWidgetReal<MyGUI::Window>("Window", 0.2f, 0.1f, 0.6f, 0.8f, MyGUI::Align::Default, "Overlapped");
+    m_window = g->createWidgetReal<MyGUI::Window>(
+        "Kenshi_WindowCX", 0.2f, 0.1f, 0.6f, 0.8f,
+        MyGUI::Align::Default, "Window", "UpgradeWindow");
     m_window->setCaption("Upgrade Items");
     m_window->setVisible(false);
 
-    m_window->createWidget<MyGUI::TextBox>("TextBox", 16, 8, 380, 24, MyGUI::Align::Default)->setCaption("1. Item to upgrade");
-    m_window->createWidget<MyGUI::TextBox>("TextBox", 420, 8, 400, 24, MyGUI::Align::Default)->setCaption("2. Target item (pricier)");
+    MyGUI::Widget* client = m_window->getClientWidget();
+    if (!client) return;
 
-    m_sources = m_window->createWidget<MyGUI::ListBox>("ListBox", 16, 36, 380, 380, MyGUI::Align::Default);
+    client->createWidgetReal<MyGUI::TextBox>(
+        "Kenshi_TextBox", 0.02f, 0.01f, 0.45f, 0.03f, MyGUI::Align::Default, "Overlapped"
+    )->setCaption("1. Item to upgrade");
+    client->createWidgetReal<MyGUI::TextBox>(
+        "Kenshi_TextBox", 0.52f, 0.01f, 0.45f, 0.03f, MyGUI::Align::Default, "Overlapped"
+    )->setCaption("2. Target item (pricier)");
+
+    m_sources = client->createWidgetReal<MyGUI::ListBox>(
+        "Kenshi_ListBox", 0.02f, 0.05f, 0.45f, 0.50f, MyGUI::Align::Default, "Overlapped");
     m_sources->eventListChangePosition += MyGUI::newDelegate(this, &UpgradeUI::OnSourceSel);
 
-    m_filter = m_window->createWidget<MyGUI::EditBox>("EditBox", 420, 36, 400, 26, MyGUI::Align::Default);
+    m_filter = client->createWidgetReal<MyGUI::EditBox>(
+        "Kenshi_EditBox", 0.52f, 0.05f, 0.45f, 0.03f, MyGUI::Align::Default, "Overlapped");
     m_filter->eventEditTextChange += MyGUI::newDelegate(this, &UpgradeUI::OnFilterChanged);
 
-    m_targets = m_window->createWidget<MyGUI::ListBox>("ListBox", 420, 70, 400, 346, MyGUI::Align::Default);
+    m_targets = client->createWidgetReal<MyGUI::ListBox>(
+        "Kenshi_ListBox", 0.52f, 0.09f, 0.45f, 0.46f, MyGUI::Align::Default, "Overlapped");
+    m_targets->eventListChangePosition += MyGUI::newDelegate(this, &UpgradeUI::OnTargetSel); // <-- НОВОЕ
 
+    // Колесо: квадратное, по горизонтали по центру клиента
+    int cw = client->getWidth();
+    int ch = client->getHeight();
+    int sz = 200;
+    int wheelX = (cw - sz) / 2;
+    int wheelY = (int)(ch * 0.52f);
     if (m_wheelTex.Init())
     {
-        m_wheel = m_window->createWidget<MyGUI::ImageBox>("ImageBox", 250, 250, 256, 256, MyGUI::Align::Default);
-        m_wheel->setImageTexture("KenshiUpgraderWheel");
-        m_wheelTex.Redraw(0.0f, 0.0f);
+        m_wheel = client->createWidget<MyGUI::ImageBox>(
+            "ImageBox", wheelX, wheelY, sz, sz, MyGUI::Align::Default, "Overlapped");
+        if (m_wheel)
+        {
+            m_wheel->setImageTexture("KenshiUpgraderWheel");
+            m_wheelReady = true;
+            m_wheelTex.Redraw(0.0f, 0.0f);
+        }
     }
 
-    m_chance = m_window->createWidget<MyGUI::TextBox>("TextBox", 290, 512, 180, 22, MyGUI::Align::Default);
+    // Текст шанса — СРАЗУ ПОД колесом (абсолютные координаты)
+    int txtY = wheelY + sz + 4;
+    m_chance = client->createWidget<MyGUI::TextBox>(
+        "Kenshi_TextBox", wheelX, txtY, sz, 24, MyGUI::Align::Default, "Overlapped");
     m_chance->setCaption("Chance: --");
-    m_result = m_window->createWidget<MyGUI::TextBox>("TextBox", 420, 430, 400, 60, MyGUI::Align::Default);
 
-    m_upgradeBtn = m_window->createWidget<MyGUI::Button>("Button", 290, 540, 180, 40, MyGUI::Align::Default);
+    m_result = client->createWidgetReal<MyGUI::TextBox>(
+        "Kenshi_TextBox", 0.02f, 0.90f, 0.96f, 0.05f, MyGUI::Align::Default, "Overlapped");
+
+    m_upgradeBtn = client->createWidgetReal<MyGUI::Button>(
+        "Kenshi_Button1", 0.40f, 0.94f, 0.20f, 0.05f, MyGUI::Align::Default, "Overlapped");
     m_upgradeBtn->setCaption("UPGRADE");
     m_upgradeBtn->eventMouseButtonClick += MyGUI::newDelegate(this, &UpgradeUI::OnUpgradeClick);
+
+    MyGUI::Button* closeBtn = client->createWidgetReal<MyGUI::Button>(
+        "Kenshi_Button1", 0.92f, 0.01f, 0.06f, 0.03f, MyGUI::Align::Default, "Overlapped");
+    closeBtn->setCaption("X");
+    closeBtn->eventMouseButtonClick += MyGUI::newDelegate(this, &UpgradeUI::OnCloseClick);
+
+    SetTimer(NULL, UPGRADE_UI_TIMER_ID, 16, UpgradeUITimerProc);
+}
+
+void UpgradeUI::OnTargetSel(MyGUI::ListBox*, size_t index)
+{
+    m_tgtSel = index;
+    UpdateChanceLabel();   // <-- теперь шанс и колесо обновляются при выборе ЦЕЛИ
 }
 
 void UpgradeUI::SetVisible(bool v)
 {
     m_visible = v;
     if (m_window) m_window->setVisible(v);
-    if (v) { RefreshSources(); RefreshTargets(); if (m_result) m_result->setCaption(""); }
+    if (v)
+    {
+        RefreshSources();
+        RefreshTargets();
+        if (m_result) m_result->setCaption("");
+    }
+    DebugLog("KenshiUpgrader: SetVisible(" + std::string(v ? "true" : "false") + ")");
+}
+
+void UpgradeUI::OnCloseClick(MyGUI::WidgetPtr sender)
+{
+    DebugLog("KenshiUpgrader: close button clicked");
+    SetVisible(false);
+}
+
+void UpgradeUI::OnUpgradeClick(MyGUI::WidgetPtr sender)
+{
+    DebugLog("KenshiUpgrader: UPGRADE clicked");
+
+    if (m_spinning)
+    {
+        DebugLog("KenshiUpgrader: already spinning");
+        return;
+    }
+
+    // Сначала обновляем шанс (если не обновлён)
+    UpdateChanceLabel();
+
+    if (m_srcSel >= m_src.size())
+    {
+        DebugLog("KenshiUpgrader: no source selected");
+        if (m_result) m_result->setCaption("Select item from left list!");
+        return;
+    }
+
+    if (m_tgtSel >= m_tgt.size())
+    {
+        DebugLog("KenshiUpgrader: no target selected");
+        if (m_result) m_result->setCaption("Select item from right list!");
+        return;
+    }
+
+    // Вычисляем шанс ещё раз для спина
+    float ch = ComputeChance(
+        (float)GameBridge::PriceOf(m_src[m_srcSel].item),
+        m_tgt[m_tgtSel].price
+    );
+
+    DebugLog("KenshiUpgrader: starting upgrade with chance=" + std::to_string((long long)(int)(ch * 100)) + "%");
+
+    m_spin = SimulateSpin(ch, &m_seed);
+    m_spinT = 0.0f;
+    m_spinning = true;
+
+    if (m_result) m_result->setCaption("Spinning...");
+
+    DebugLog("KenshiUpgrader: spin started");
 }
 
 void UpgradeUI::OnFrame()
 {
-    static bool prevF1 = false;
-    bool f1 = (GetAsyncKeyState(VK_F1) & 0x8000) != 0;
-    if (f1 && !prevF1) SetVisible(!m_visible);
-    prevF1 = f1;
+    static bool prevKey = false;
+    bool key = (GetAsyncKeyState(VK_F10) & 0x8000) != 0;
+    if (key && !prevKey) SetVisible(!m_visible);
+    prevKey = key;
 
     if (!m_visible) { m_lastTick = GetTickCount(); return; }
-
     unsigned long now = GetTickCount();
     float dt = (now - m_lastTick) / 1000.0f;
     m_lastTick = now;
@@ -101,16 +217,14 @@ void UpgradeUI::OnFrame()
             if (m_srcSel < m_src.size() && m_tgtSel < m_tgt.size())
             {
                 bool ok = GameBridge::PerformUpgrade(m_src[m_srcSel].owner, m_src[m_srcSel].item,
-                                                     m_tgt[m_tgtSel].def, m_spin.win);
-                if (m_result)
-                    m_result->setCaption(m_spin.win ? (ok ? "SUCCESS!" : "No room!") : "FAILED. Item destroyed.");
+                    m_tgt[m_tgtSel].def, m_spin.win);
+                if (m_result) m_result->setCaption(m_spin.win ? (ok ? "SUCCESS!" : "No room!") : "FAILED. Item destroyed.");
             }
             RefreshSources();
         }
-        float ang = m_spin.startDeg + (m_spin.endDeg - m_spin.startDeg) * EaseOutCubic(m_spinT);
-        float ch = (m_srcSel < m_src.size() && m_tgtSel < m_tgt.size())
-                 ? ComputeChance((float)GameBridge::PriceOf(m_src[m_srcSel].item), m_tgt[m_tgtSel].price) : 0.0f;
-        m_wheelTex.Redraw(ch, ang);
+        float rot = m_spin.startDeg + (m_spin.endDeg - m_spin.startDeg) * EaseOutCubic(m_spinT);
+        if (m_wheelReady) m_wheelTex.Redraw(ComputeChance(
+            (float)GameBridge::PriceOf(m_src[m_srcSel].item), m_tgt[m_tgtSel].price), rot);
     }
 }
 
@@ -126,12 +240,11 @@ void UpgradeUI::RefreshSources()
         GameData* gd = m_src[i].item->getGameData();
         std::string nm = gd ? gd->name : std::string("?");
         snprintf(buf, sizeof(buf), "%s [%s] - %d", nm.c_str(),
-                 QualityName(m_src[i].item->quality), GameBridge::PriceOf(m_src[i].item));
+            QualityName(m_src[i].item->quality), GameBridge::PriceOf(m_src[i].item));
         m_sources->addItem(buf);
     }
     RefreshTargets();
     UpdateChanceLabel();
-    m_wheelTex.Redraw(0.0f, 0.0f);
 }
 
 void UpgradeUI::RefreshTargets()
@@ -163,26 +276,20 @@ void UpgradeUI::OnFilterChanged(MyGUI::EditBox*) { RefreshTargets(); }
 void UpgradeUI::UpdateChanceLabel()
 {
     if (!m_chance) return;
-    size_t ti = m_targets ? m_targets->getIndexSelected() : (size_t)-1;
+    size_t ti = (size_t)-1;
+    if (m_targets) { try { ti = m_targets->getIndexSelected(); } catch (...) { ti = (size_t)-1; } }
     m_tgtSel = ti;
+
     if (m_srcSel < m_src.size() && ti < m_tgt.size())
     {
         float ch = ComputeChance((float)GameBridge::PriceOf(m_src[m_srcSel].item), m_tgt[ti].price);
         char buf[64]; snprintf(buf, sizeof(buf), "Chance: %d%%", (int)(ch * 100.0f + 0.5f));
         m_chance->setCaption(buf);
-        m_wheelTex.Redraw(ch, 0.0f);
+        if (m_wheelReady) m_wheelTex.Redraw(ch, 0.0f);   // сектор показывает шанс сразу
     }
-    else m_chance->setCaption("Chance: --");
-}
-
-void UpgradeUI::OnUpgradeClick(MyGUI::Widget*)
-{
-    if (m_spinning) return;
-    UpdateChanceLabel();
-    if (m_srcSel >= m_src.size() || m_tgtSel >= m_tgt.size()) return;
-    float ch = ComputeChance((float)GameBridge::PriceOf(m_src[m_srcSel].item), m_tgt[m_tgtSel].price);
-    m_spin = SimulateSpin(ch, &m_seed);
-    m_spinT = 0.0f;
-    m_spinning = true;
-    if (m_result) m_result->setCaption("");
+    else
+    {
+        m_chance->setCaption("Chance: --");
+        if (m_wheelReady) m_wheelTex.Redraw(0.0f, 0.0f);
+    }
 }
