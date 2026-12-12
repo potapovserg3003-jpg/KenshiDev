@@ -228,8 +228,13 @@ void UpgradeUI::OnFrame()
             m_spinning = false;
             if (m_srcSel < m_src.size() && m_tgtSel < m_tgt.size())
             {
-                bool ok = GameBridge::PerformUpgrade(m_src[m_srcSel].owner, m_src[m_srcSel].item,
-                    m_tgt[m_tgtSel].def, m_spin.win);
+                bool ok = GameBridge::PerformUpgrade(
+                    m_src[m_srcSel].owner, m_src[m_srcSel].item,
+                    m_tgt[m_tgtSel].def,
+                    m_tgt[m_tgtSel].model,   // <-- модель оружия
+                    m_tgt[m_tgtSel].maker,   // <-- производитель оружия
+                    m_tgt[m_tgtSel].quality,
+                    m_spin.win);
                 if (m_result) m_result->setCaption(m_spin.win ? (ok ? "SUCCESS!" : "No room!") : "FAILED. Item destroyed.");
 
                 // <-- НОВОЕ: показываем результат на кнопке шанса
@@ -261,8 +266,10 @@ void UpgradeUI::RefreshSources()
     {
         GameData* gd = m_src[i].item->getGameData();
         std::string nm = gd ? gd->name : std::string("?");
-        snprintf(buf, sizeof(buf), "%s [%s] - %d", nm.c_str(),
-            QualityName(m_src[i].item->quality), GameBridge::PriceOf(m_src[i].item));
+        itemType t = gd ? gd->type : ITEM;
+        const char* qualStr = "-";
+        if (t == ARMOUR || t == CROSSBOW) qualStr = QualityName(m_src[i].item->quality);
+        snprintf(buf, sizeof(buf), "%s [%s] - %d", nm.c_str(), qualStr, GameBridge::PriceOf(m_src[i].item));
         m_sources->addItem(buf);
     }
     RefreshTargets();
@@ -281,7 +288,23 @@ void UpgradeUI::RefreshTargets()
     char buf[512];
     for (size_t i = 0; i < m_tgt.size() && i < 3000; ++i)
     {
-        snprintf(buf, sizeof(buf), "%s - %d", m_tgt[i].def->name.c_str(), (int)m_tgt[i].price);
+        if (m_tgt[i].makerName.empty())
+        {
+            // Броня и обычные предметы: "Имя [класс] - цена"
+            snprintf(buf, sizeof(buf), "%s [%s] - %d",
+                m_tgt[i].def->name.c_str(),
+                m_tgt[i].gradeName.c_str(),
+                (int)m_tgt[i].price);
+        }
+        else
+        {
+            // Оружие: "Имя [класс] [производитель] - цена"
+            snprintf(buf, sizeof(buf), "%s [%s] [%s] - %d",
+                m_tgt[i].def->name.c_str(),
+                m_tgt[i].gradeName.c_str(),
+                m_tgt[i].makerName.c_str(),
+                (int)m_tgt[i].price);
+        }
         m_targets->addItem(buf);
     }
 }

@@ -1,13 +1,11 @@
 #pragma once
-
-// Отображаемое название качества по float item->quality (0..1).
-// TODO: сверить пороги с игрой — поправь здесь, если названия не совпадают.
-inline const char* QualityName(float q)
+inline const char* QualityName(float q) // q = 0..1 (= level/100)
 {
-    if (q < 0.10f) return "Прототип";
-    if (q < 0.35f) return "Ветхий";
-    if (q < 0.65f) return "Обычный";
-    if (q < 0.85f) return "Высококач.";
-    if (q < 0.95f) return "Специалист";
-    return "Шедевр";
+    int lvl = (int)(q * 100.0f + 0.5f);
+    if (lvl < 13) return "Прото класс";
+    if (lvl < 30) return "Низкий класс";
+    if (lvl < 50) return "Стандартный класс";
+    if (lvl < 70) return "Высокий класс";
+    if (lvl < 88) return "Специальный класс";
+    return "Мастерский класс";
 }
