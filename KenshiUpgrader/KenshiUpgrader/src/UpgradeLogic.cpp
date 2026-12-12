@@ -3,11 +3,12 @@
 
 float ComputeChance(float srcPrice, float tgtPrice)
 {
-    if (tgtPrice <= 0.0f) return 0.05f;
+    //121 147
+    //if (tgtPrice <= 0.0f) return 0.05f;
     float ratio = srcPrice / tgtPrice;
-    float ch = 0.05f + 0.70f * ratio;
+    float ch = ratio;
     if (ch > 0.75f) ch = 0.75f;
-    if (ch < 0.05f) ch = 0.05f;
+    //if (ch < 0.05f) ch = 0.05f;
     return ch;
 }
 
