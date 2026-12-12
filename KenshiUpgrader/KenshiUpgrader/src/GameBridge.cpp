@@ -203,14 +203,23 @@ static int ProbeWeaponPrice(GameData* def, GameData* model, GameData* maker, flo
 
     int p = -1;
     int actualLevel = 0;
+    float actualQuality = 0.0f;
     try
     {
+        // Создаём зонд через generateWeapon с нужным производителем
         Item* probe = CharWeaponTrampoline::callGenerate(gen, def, maker);
         if (probe)
         {
+            // Подменяем модель и качество
             if (model) probe->materialData = model;
             probe->quality = targetQuality;
+
+            // Пробуем пересчитать через resetAfterCopy
+            try { probe->resetAfterCopy(); }
+            catch (...) {}
+
             actualLevel = probe->getLevel();
+            actualQuality = probe->quality;
             p = probe->getValueSingle(true);
             ou->destroy(probe, false, "KU");
         }
@@ -218,8 +227,8 @@ static int ProbeWeaponPrice(GameData* def, GameData* model, GameData* maker, flo
     catch (...) { p = -1; }
 
     char buf[256];
-    snprintf(buf, sizeof(buf), "KU: [WPRICE] %s q=%d actualLevel=%d -> %d",
-        def->name.c_str(), (int)(targetQuality * 100), actualLevel, p);
+    snprintf(buf, sizeof(buf), "KU:[WPRICE] %s q=%d al=%d aQ=%.2f -> %d",
+        def->name.c_str(), (int)(targetQuality * 100), actualLevel, actualQuality, p);
     DebugLog(buf);
 
     g_weaponPriceCache[key] = p;
