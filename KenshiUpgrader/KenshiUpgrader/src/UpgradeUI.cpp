@@ -226,22 +226,43 @@ void UpgradeUI::OnFrame()
         {
             m_spinT = 1.0f;
             m_spinning = false;
+
             if (m_srcSel < m_src.size() && m_tgtSel < m_tgt.size())
             {
-                bool ok = GameBridge::PerformUpgrade(
-                    m_src[m_srcSel].owner, m_src[m_srcSel].item,
-                    m_tgt[m_tgtSel].def,
-                    m_tgt[m_tgtSel].model,   // <-- модель оружия
-                    m_tgt[m_tgtSel].maker,   // <-- производитель оружия
-                    m_tgt[m_tgtSel].quality,
-                    m_spin.win);
-                if (m_result) m_result->setCaption(m_spin.win ? (ok ? "SUCCESS!" : "No room!") : "FAILED. Item destroyed.");
+                // Для оружия: забираем зонд у строки
+                Item* pr = NULL;
+                bool isWpnOrArm = (m_tgt[m_tgtSel].def->type == WEAPON ||
+                    m_tgt[m_tgtSel].def->type == ARMOUR);
+                if (m_spin.win && isWpnOrArm)
+                {
+                    pr = m_tgt[m_tgtSel].probe;
+                    m_tgt[m_tgtSel].probe = NULL;
+                }
+                if (m_spin.win && isWpnOrArm)
+                {
+                    pr = m_tgt[m_tgtSel].probe;
+                    m_tgt[m_tgtSel].probe = NULL;
+                }
 
-                // <-- НОВОЕ: показываем результат на кнопке шанса
+                bool ok = GameBridge::PerformUpgrade(
+                    m_src[m_srcSel].owner,
+                    m_src[m_srcSel].item,
+                    m_tgt[m_tgtSel].def,
+                    m_tgt[m_tgtSel].model,
+                    m_tgt[m_tgtSel].maker,
+                    m_tgt[m_tgtSel].quality,
+                    pr,
+                    m_spin.win);
+
+                if (m_result)
+                    m_result->setCaption(m_spin.win ? (ok ? "SUCCESS!" : "No room!")
+                        : "FAILED. Item destroyed.");
+
                 if (m_chanceBtn)
                 {
                     m_chanceBtn->setCaption(m_spin.win ? "SUCCESS!" : "FAILED");
-                    m_chanceBtn->setTextColour(MyGUI::Colour(m_spin.win ? 0.0f : 1.0f,
+                    m_chanceBtn->setTextColour(MyGUI::Colour(
+                        m_spin.win ? 0.0f : 1.0f,
                         m_spin.win ? 1.0f : 0.0f,
                         0.0f, 1.0f));
                 }
@@ -249,9 +270,13 @@ void UpgradeUI::OnFrame()
             }
             RefreshSources();
         }
-        float rot = m_spin.startDeg + (m_spin.endDeg - m_spin.startDeg) * EaseOutCubic(m_spinT);
-        if (m_wheelReady) m_wheelTex.Redraw(ComputeChance(
-            (float)GameBridge::PriceOf(m_src[m_srcSel].item), m_tgt[m_tgtSel].price), rot);
+
+        float rot = m_spin.startDeg + (m_spin.endDeg - m_spin.startDeg)
+            * EaseOutCubic(m_spinT);
+        if (m_wheelReady)
+            m_wheelTex.Redraw(ComputeChance(
+                (float)GameBridge::PriceOf(m_src[m_srcSel].item),
+                m_tgt[m_tgtSel].price), rot);
     }
 }
 
@@ -290,7 +315,6 @@ void UpgradeUI::RefreshTargets()
     {
         if (m_tgt[i].makerName.empty())
         {
-            // Броня и обычные предметы: "Имя [класс] - цена"
             snprintf(buf, sizeof(buf), "%s [%s] - %d",
                 m_tgt[i].def->name.c_str(),
                 m_tgt[i].gradeName.c_str(),
@@ -298,7 +322,6 @@ void UpgradeUI::RefreshTargets()
         }
         else
         {
-            // Оружие: "Имя [класс] [производитель] - цена"
             snprintf(buf, sizeof(buf), "%s [%s] [%s] - %d",
                 m_tgt[i].def->name.c_str(),
                 m_tgt[i].gradeName.c_str(),

@@ -15,8 +15,10 @@ struct TargetEntry
     float         quality;
     GameData* model;
     GameData* maker;
-    std::string   gradeName;   // класс (Мейто, Мастерский класс...)
-    std::string   makerName;   // производитель (Крест, Скелеты-кузнецы...)
+    std::string   gradeName;
+    std::string   makerName;
+    int           basePrice;
+    Item* probe;
 };
 
 namespace GameBridge
@@ -25,6 +27,6 @@ namespace GameBridge
     void CollectTargets(float priceMin, const char* nameFilter, std::vector<TargetEntry>& out);
     int  PriceOf(Item* item);
     bool PerformUpgrade(Character* owner, Item* item, GameData* def,
-        GameData* model, GameData* maker, float targetQuality, bool win);
-    
+        GameData* model, GameData* maker, float targetQuality,
+        Item* probe, bool win);
 }

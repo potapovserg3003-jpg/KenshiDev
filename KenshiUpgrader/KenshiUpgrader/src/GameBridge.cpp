@@ -19,8 +19,11 @@
 #include <string>
 #include <cctype>
 #include <cstdio>
+#include <algorithm>
 
 static inline const hand& NullHand() { static hand h; return h; }
+
+// Трамплин для вызова protected Character::generateWeapon
 struct CharWeaponTrampoline : public Character
 {
     static Item* callGenerate(Character* self, GameData* weapon, GameData* manufacturer)
@@ -30,17 +33,8 @@ struct CharWeaponTrampoline : public Character
     }
 };
 
-// Парсим числовой префикс из stringID вида "1059-gamedata.base"
-static int ParseLeadingInt(const std::string& s)
-{
-    size_t i = 0;
-    while (i < s.size() && isdigit((unsigned char)s[i])) ++i;
-    if (i == 0) return -1;
-    return atoi(s.substr(0, i).c_str());
-}
-
 // ============================================================
-// Таблицы классов (уровни 1-100)
+// Таблицы классов
 // ============================================================
 struct GradeEntry { const char* name; int level; float priceMult; };
 static const GradeEntry ARMOUR_GRADES[] = {
@@ -53,15 +47,14 @@ static const GradeEntry ARMOUR_GRADES[] = {
 };
 static const int NUM_ARMOUR_GRADES = 6;
 
-// Оружие: modelSID / makerSID — числовые префиксы stringID (из дампа игры)
 struct WeaponGrade {
-    const char* name;       // класс (отображаемый)
+    const char* name;
     int modelSID;
     int makerSID;
     int level;
     float modelMult;
     float makerMult;
-    const char* makerName;  // производитель (отображаемый)
+    const char* makerName;
 };
 static const WeaponGrade WEAPON_GRADES[] = {
     {"Ржавый хлам",          913,  912,   5, 0.30f, 0.30f, "Неизвестно"},
@@ -81,6 +74,22 @@ static const WeaponGrade WEAPON_GRADES[] = {
     {"Мейто",              52293, 52288, 100, 2.00f, 2.00f, "Крест"},
 };
 static const int NUM_WEAPON_GRADES = 15;
+
+// Арбалеты используют те же грейды что и броня
+struct CrossbowGrade {
+    const char* name;
+    int gradeIndex;  // 0-5
+    float priceMult;
+};
+static const CrossbowGrade CROSSBOW_GRADES[] = {
+    {"Прототип",     0, 0.30f},
+    {"Низкий",       1, 0.60f},
+    {"Стандартный",  2, 1.00f},
+    {"Высокий",      3, 1.40f},
+    {"Специальный",  4, 1.80f},
+    {"Мастерский",   5, 2.50f},
+};
+static const int NUM_CROSSBOW_GRADES = 6;
 
 // ============================================================
 // UTF-8 поиск
@@ -109,25 +118,14 @@ static bool NameMatches(GameData* def, const char* filter)
 }
 
 // ============================================================
-// Источники
+// Парсинг SID
 // ============================================================
-void GameBridge::CollectSources(std::vector<SourceEntry>& out)
+static int ParseLeadingInt(const std::string& s)
 {
-    out.clear();
-    if (!ou || !ou->player) return;
-    try
-    {
-        const lektor<Character*>& chars = ou->player->getAllPlayerCharacters();
-        for (uint32_t i = 0; i < chars.size(); ++i)
-        {
-            Character* c = chars[i];
-            if (!c || !c->inventory) continue;
-            const lektor<Item*>& items = c->inventory->getAllItems();
-            for (uint32_t j = 0; j < items.size(); ++j)
-                if (items[j]) { SourceEntry e; e.item = items[j]; e.owner = c; out.push_back(e); }
-        }
-    }
-    catch (...) { DebugLog("KU: CollectSources EXCEPTION"); }
+    size_t i = 0;
+    while (i < s.size() && isdigit((unsigned char)s[i])) ++i;
+    if (i == 0) return -1;
+    return atoi(s.substr(0, i).c_str());
 }
 
 // ============================================================
@@ -180,59 +178,168 @@ static GameData* ResolveWeaponMaker(int makerSID)
     g_makerCache[makerSID] = d;
     return d;
 }
-// Точная цена оружия = как у предмета, созданного тем же generateWeapon, что и при апгрейде
-static std::map<std::string, int> g_weaponPriceCache;
 
-static int ProbeWeaponPrice(GameData* def, GameData* model, GameData* maker, float targetQuality)
+// ============================================================
+// Создание зондов
+// ============================================================
+
+// Зонд оружия (WEAPON)
+static Item* CreateWeaponProbe(GameData* def, GameData* model, GameData* maker, float targetQuality)
 {
-    if (!def) return -1;
-    char key[256];
-    snprintf(key, sizeof(key), "%s|%s|%s|%d",
-        def->stringID.c_str(),
-        model ? model->stringID.c_str() : "",
-        maker ? maker->stringID.c_str() : "",
-        (int)(targetQuality * 100.0f));
-
-    std::map<std::string, int>::iterator it = g_weaponPriceCache.find(key);
-    if (it != g_weaponPriceCache.end()) return it->second;
-
-    if (!ou || !ou->player) return -1;
+    if (!def || !ou || !ou->player) return NULL;
     const lektor<Character*>& chars = ou->player->getAllPlayerCharacters();
-    if (chars.size() == 0) return -1;
+    if (chars.size() == 0) return NULL;
     Character* gen = chars[0];
 
-    int p = -1;
-    int actualLevel = 0;
-    float actualQuality = 0.0f;
     try
     {
-        // Создаём зонд через generateWeapon с нужным производителем
         Item* probe = CharWeaponTrampoline::callGenerate(gen, def, maker);
-        if (probe)
+        if (!probe) return NULL;
+        if (maker) probe->manufacturerData = maker;
+        if (model) probe->materialData = model;
+        probe->quality = targetQuality;
+        return probe;
+    }
+    catch (...) { return NULL; }
+}
+
+// Зонд арбалета (CROSSBOW) — модель НЕ подменяем, чтобы не ломать тип/меш
+static Item* CreateCrossbowProbe(GameData* def, GameData* maker, float targetQuality)
+{
+    if (!def || !ou || !ou->player) return NULL;
+    const lektor<Character*>& chars = ou->player->getAllPlayerCharacters();
+    if (chars.size() == 0) return NULL;
+    Character* gen = chars[0];
+
+    try
+    {
+        Item* probe = CharWeaponTrampoline::callGenerate(gen, def, maker);
+        if (!probe) return NULL;
+        if (maker) probe->manufacturerData = maker;
+        probe->quality = targetQuality;
+        return probe;
+    }
+    catch (...) { return NULL; }
+}
+
+// Зонд брони
+static Item* CreateArmourProbe(GameData* def, int level)
+{
+    if (!def || !ou || !ou->theFactory) return NULL;
+    Item* probe = NULL;
+
+    // Попытка 1: NULL материал — игра сама подберёт из определения брони
+    probe = ou->theFactory->createItem(def, NullHand(), NULL, NULL, level, NULL);
+
+    // Попытка 2: материал из определения брони
+    if (!probe)
+    {
+        const char* keys[] = { "Materials", "material", "materials", "Material specs", "material specs" };
+        const itemType types[] = { MATERIAL_SPECS_CLOTHING, ITEM };
+        for (int k = 0; k < 5 && !probe; ++k)
         {
-            // Подменяем модель и качество
-            if (model) probe->materialData = model;
-            probe->quality = targetQuality;
-
-            // Пробуем пересчитать через resetAfterCopy
-            try { probe->resetAfterCopy(); }
-            catch (...) {}
-
-            actualLevel = probe->getLevel();
-            actualQuality = probe->quality;
-            p = probe->getValueSingle(true);
-            ou->destroy(probe, false, "KU");
+            for (int t = 0; t < 2 && !probe; ++t)
+            {
+                GameData* mat = NULL;
+                try { mat = def->getFromListAsData(keys[k], 0, &ou->gamedata, types[t]); }
+                catch (...) {}
+                if (mat)
+                {
+                    probe = ou->theFactory->createItem(def, NullHand(), NULL, mat, level, NULL);
+                }
+            }
         }
     }
-    catch (...) { p = -1; }
 
-    char buf[256];
-    snprintf(buf, sizeof(buf), "KU:[WPRICE] %s q=%d al=%d aQ=%.2f -> %d",
-        def->name.c_str(), (int)(targetQuality * 100), actualLevel, actualQuality, p);
-    DebugLog(buf);
+    // Попытка 3: первый материал из MATERIAL_SPECS_CLOTHING
+    if (!probe)
+    {
+        lektor<GameData*> mats;
+        ou->gamedata.getDataOfType(mats, MATERIAL_SPECS_CLOTHING);
+        if (mats.size() > 0 && mats[0] && mats[0]->isValid())
+        {
+            probe = ou->theFactory->createItem(def, NullHand(), NULL, mats[0], level, NULL);
+        }
+    }
 
-    g_weaponPriceCache[key] = p;
-    return p;
+    if (probe) probe->quality = (float)level / 100.0f;
+    return probe;
+}
+
+// ============================================================
+// Источники (включая экипированные предметы)
+// ============================================================
+void GameBridge::CollectSources(std::vector<SourceEntry>& out)
+{
+    out.clear();
+    if (!ou || !ou->player) return;
+    try
+    {
+        const lektor<Character*>& chars = ou->player->getAllPlayerCharacters();
+        for (uint32_t i = 0; i < chars.size(); ++i)
+        {
+            Character* c = chars[i];
+            if (!c || !c->inventory) continue;
+
+            // 1. Обычные предметы из инвентаря
+            const lektor<Item*>& items = c->inventory->getAllItems();
+            for (uint32_t j = 0; j < items.size(); ++j)
+            {
+                if (items[j])
+                {
+                    SourceEntry e;
+                    e.item = items[j];
+                    e.owner = c;
+                    out.push_back(e);
+                }
+            }
+
+            // 2. Экипированное оружие
+            lektor<Item*> weapons;
+            c->inventory->getEquippedWeapons(weapons);
+            for (uint32_t j = 0; j < weapons.size(); ++j)
+            {
+                if (weapons[j])
+                {
+                    bool exists = false;
+                    for (size_t k = 0; k < out.size(); ++k)
+                    {
+                        if (out[k].item == weapons[j]) { exists = true; break; }
+                    }
+                    if (!exists)
+                    {
+                        SourceEntry e;
+                        e.item = weapons[j];
+                        e.owner = c;
+                        out.push_back(e);
+                    }
+                }
+            }
+
+            // 3. Экипированная броня
+            lektor<Item*> armour;
+            c->inventory->getEquippedArmour(armour);
+            for (uint32_t j = 0; j < armour.size(); ++j)
+            {
+                if (armour[j])
+                {
+                    bool exists = false;
+                    for (size_t k = 0; k < out.size(); ++k)
+                    {
+                        if (out[k].item == armour[j]) { exists = true; break; }
+                    }
+                    if (!exists)
+                    {
+                        SourceEntry e;
+                        e.item = armour[j];
+                        e.owner = c;
+                        out.push_back(e);
+                    }
+                }
+            }
+        }
+    }
+    catch (...) { DebugLog("KU: CollectSources EXCEPTION"); }
 }
 
 // ============================================================
@@ -261,7 +368,7 @@ static int ProbePrice(GameData* def)
         Item* probe = ou->theFactory->createItem(def, NullHand(), NULL, NULL, 40, NULL);
         if (!probe && (def->type == WEAPON || def->type == CROSSBOW))
         {
-            GameData* model = ResolveWeaponModel(1058); // Catun No.1 как зонд
+            GameData* model = ResolveWeaponModel(1058);
             if (model) probe = ou->theFactory->createItem(def, NullHand(), def, model, 40, NULL);
             if (!probe && model) probe = ou->theFactory->createItem(def, NullHand(), NULL, model, 40, NULL);
         }
@@ -284,38 +391,56 @@ static int ProbePrice(GameData* def)
 // ============================================================
 void GameBridge::CollectTargets(float priceMin, const char* nameFilter, std::vector<TargetEntry>& out)
 {
+    // Освобождаем зонды от предыдущей сборки списка
+    for (size_t i = 0; i < out.size(); ++i)
+    {
+        if (out[i].probe && ou)
+            ou->destroy(out[i].probe, false, "KU");
+    }
     out.clear();
     if (!ou) return;
+
+    // Если ничего не выбрано — список пуст
+    if (priceMin <= 0.0f) return;
+
     try
     {
         const itemType types[] = { WEAPON, CROSSBOW, ARMOUR, ITEM };
         int numTypes = (int)(sizeof(types) / sizeof(types[0]));
+
         for (int t = 0; t < numTypes; ++t)
         {
             lektor<GameData*> defs;
             ou->gamedata.getDataOfType(defs, types[t]);
+
             for (uint32_t i = 0; i < defs.size(); ++i)
             {
                 GameData* d = defs[i];
                 if (!d || !d->isValid()) continue;
                 if (!NameMatches(d, nameFilter)) continue;
+
                 int basePrice = ProbePrice(d);
                 if (basePrice <= 0) continue;
 
-                if (d->type == WEAPON || d->type == CROSSBOW)
+                if (d->type == WEAPON)
                 {
+                    // Оружие ближнего боя — зонд через generateWeapon
                     for (int g = 0; g < NUM_WEAPON_GRADES; ++g)
                     {
                         GameData* model = ResolveWeaponModel(WEAPON_GRADES[g].modelSID);
                         GameData* maker = ResolveWeaponMaker(WEAPON_GRADES[g].makerSID);
                         float q = (float)WEAPON_GRADES[g].level / 100.0f;
 
-                        // Точная цена из реального зонда; fallback на формулу, если зонд не создался
-                        int wp = ProbeWeaponPrice(d, model, maker, q);
-                        float sp = (wp > 0) ? (float)wp
-                            : (float)basePrice * WEAPON_GRADES[g].modelMult * WEAPON_GRADES[g].makerMult;
+                        Item* probe = CreateWeaponProbe(d, model, maker, q);
+                        int wp = probe ? probe->getValueSingle(true) : -1;
+                        float sp = (wp > 0) ? (float)wp : (float)basePrice;
 
-                        if (sp < priceMin) continue;
+                        if (sp <= 0.0f || sp < priceMin)
+                        {
+                            if (probe) ou->destroy(probe, false, "KU");
+                            continue;
+                        }
+
                         TargetEntry e;
                         e.def = d;
                         e.price = sp;
@@ -324,40 +449,99 @@ void GameBridge::CollectTargets(float priceMin, const char* nameFilter, std::vec
                         e.maker = maker;
                         e.gradeName = WEAPON_GRADES[g].name;
                         e.makerName = WEAPON_GRADES[g].makerName;
+                        e.basePrice = basePrice;
+                        e.probe = probe;
+                        out.push_back(e);
+                    }
+                }
+                else if (d->type == CROSSBOW)
+                {
+                    for (int g = 0; g < NUM_CROSSBOW_GRADES; ++g)
+                    {
+                        float sp = (float)basePrice * CROSSBOW_GRADES[g].priceMult;
+                        if (sp <= 0.0f || sp < priceMin) continue;
+
+                        TargetEntry e;
+                        e.def = d;
+                        e.price = sp;
+                        e.quality = (float)CROSSBOW_GRADES[g].gradeIndex / 5.0f;  // нормализуем 0-5 в 0.0-1.0
+                        e.model = NULL;
+                        e.maker = NULL;  // у арбалетов нет производителей
+                        e.gradeName = CROSSBOW_GRADES[g].name;
+                        e.makerName = "";
+                        e.basePrice = basePrice;
+                        e.probe = NULL;
                         out.push_back(e);
                     }
                 }
                 else if (d->type == ARMOUR)
                 {
+                    // Броня — зонд через createItem
                     for (int g = 0; g < NUM_ARMOUR_GRADES; ++g)
                     {
-                        float sp = (float)basePrice * ARMOUR_GRADES[g].priceMult;
-                        if (sp < priceMin) continue;
+                        int lvl = ARMOUR_GRADES[g].level;
+                        Item* probe = CreateArmourProbe(d, lvl);
+                        int wp = probe ? probe->getValueSingle(true) : -1;
+                        float sp = (wp > 0) ? (float)wp : (float)basePrice * ARMOUR_GRADES[g].priceMult;
+
+                        if (sp <= 0.0f || sp < priceMin)
+                        {
+                            if (probe) ou->destroy(probe, false, "KU");
+                            continue;
+                        }
+
                         TargetEntry e;
-                        e.def = d; e.price = sp;
-                        e.quality = (float)ARMOUR_GRADES[g].level / 100.0f;
-                        e.model = NULL; e.maker = NULL; e.gradeName = ARMOUR_GRADES[g].name; e.makerName = "";
+                        e.def = d;
+                        e.price = sp;
+                        e.quality = (float)lvl / 100.0f;
+                        e.model = NULL;
+                        e.maker = NULL;
+                        e.gradeName = ARMOUR_GRADES[g].name;
+                        e.makerName = "";
+                        e.basePrice = basePrice;
+                        e.probe = probe;
                         out.push_back(e);
                     }
                 }
                 else
                 {
-                    if ((float)basePrice < priceMin) continue;
+                    // Обычные предметы
+                    float sp = (float)basePrice;
+                    if (sp <= 0.0f || sp < priceMin) continue;
+
                     TargetEntry e;
-                    e.def = d; e.price = (float)basePrice; e.quality = 0.5f;
-                    e.model = NULL; e.maker = NULL; e.gradeName = "-"; e.makerName = "";
+                    e.def = d;
+                    e.price = sp;
+                    e.quality = 0.5f;
+                    e.model = NULL;
+                    e.maker = NULL;
+                    e.gradeName = "-";
+                    e.makerName = "";
+                    e.basePrice = basePrice;
+                    e.probe = NULL;
                     out.push_back(e);
                 }
             }
         }
+
+        // Сортировка по цене
         for (size_t i = 0; i + 1 < out.size(); ++i)
+        {
             for (size_t j = i + 1; j < out.size(); ++j)
+            {
                 if (out[j].price < out[i].price)
                 {
-                    TargetEntry tmp = out[i]; out[i] = out[j]; out[j] = tmp;
+                    TargetEntry tmp = out[i];
+                    out[i] = out[j];
+                    out[j] = tmp;
                 }
+            }
+        }
     }
-    catch (...) { DebugLog("KU: CollectTargets EXCEPTION"); }
+    catch (...)
+    {
+        DebugLog("KU: CollectTargets EXCEPTION");
+    }
 }
 
 int GameBridge::PriceOf(Item* item)
@@ -370,11 +554,9 @@ int GameBridge::PriceOf(Item* item)
 // ============================================================
 // Улучшение
 // ============================================================
-// Трамплин для вызова protected Character::generateWeapon
-
-
 bool GameBridge::PerformUpgrade(Character* owner, Item* item, GameData* def,
-    GameData* model, GameData* maker, float targetQuality, bool win)
+    GameData* model, GameData* maker, float targetQuality,
+    Item* probe, bool win)
 {
     DebugLog("KU: PerformUpgrade START");
     if (!owner || !owner->inventory || !item || !def) { DebugLog("KU: null pointer"); return false; }
@@ -390,118 +572,202 @@ bool GameBridge::PerformUpgrade(Character* owner, Item* item, GameData* def,
             qty, level, model ? 1 : 0, maker ? 1 : 0, (int)def->type, (unsigned int)invBefore);
         DebugLog(buf);
 
+        // Снимаем с экипировки, если предмет надет
+        if (item->isEquipped)
+        {
+            std::string sect = item->inventorySection;
+            if (sect.empty()) sect = "main";
+            try
+            {
+                owner->unequipItem(sect, item);
+                snprintf(buf, sizeof(buf), "KU: unequipped from '%s'", sect.c_str());
+                DebugLog(buf);
+            }
+            catch (...)
+            {
+                DebugLog("KU: unequip failed");
+            }
+        }
+
         if (!win)
         {
-            owner->inventory->removeItemAutoDestroy(item, qty);
-            DebugLog("KU: LOSS - destroyed");
+            try
+            {
+                owner->inventory->removeItemAutoDestroy(item, qty);
+                DebugLog("KU: LOSS - destroyed");
+            }
+            catch (...) { DebugLog("KU: LOSS remove exception"); }
             return true;
         }
         if (!ou || !ou->theFactory) { DebugLog("KU: no factory"); return false; }
 
         Item* result = NULL;
+        bool modifiedInplace = false;
 
-        if (def->type == WEAPON || def->type == CROSSBOW)
+        if (def->type == WEAPON)
         {
-            // Реальные handle (раньше был только NullHand!)
-            hand ownerHand(owner);
-            const hand& invHand = owner->getInventory()->getHandle();
-
-            // Меш: из определения оружия, иначе — модель исходного предмета
-            GameData* mesh = NULL;
-            try { mesh = def->getFromListAsData("Meshes", 0, &ou->gamedata, ITEM); }
-            catch (...) {}
-            GameData* srcModel = item->materialData;
-            GameData* wm = mesh ? mesh : srcModel;
-
-            // ПУТЬ A: createItem с РЕАЛЬНЫМ handle
-            result = ou->theFactory->createItem(def, ownerHand, wm, model, level, NULL);
-            snprintf(buf, sizeof(buf), "KU: [A ownerHand wm+model] -> %s", result ? "OK" : "NULL");
-            DebugLog(buf);
-            if (!result) result = ou->theFactory->createItem(def, invHand, wm, model, level, NULL);
-            snprintf(buf, sizeof(buf), "KU: [A invHand wm+model] -> %s", result ? "OK" : "NULL");
-            DebugLog(buf);
-            if (!result) result = ou->theFactory->createItem(def, ownerHand, NULL, model, level, NULL);
-            snprintf(buf, sizeof(buf), "KU: [A ownerHand model] -> %s", result ? "OK" : "NULL");
-            DebugLog(buf);
-
-            if (result)
+            // Оружие ближнего боя — через зонд
+            if (probe)
             {
-                if (maker) result->manufacturerData = maker;
-                if (model) result->materialData = model;
-                result->quality = targetQuality;
-            }
-
-            // ПУТЬ B: нативный генератор оружия игры (если A не сработал)
-            if (!result)
-            {
-                result = CharWeaponTrampoline::callGenerate(owner, def, maker);
-                snprintf(buf, sizeof(buf), "KU: [B generateWeapon] -> %s", result ? "OK" : "NULL");
-                DebugLog(buf);
-                if (result)
+                try
                 {
-                    if (model) result->materialData = model;
-                    result->quality = targetQuality;
-                }
-            }
-
-            // ПУТЬ C: copyItem как последний resort
-            if (!result)
-            {
-                result = ou->theFactory->copyItem(item);
-                snprintf(buf, sizeof(buf), "KU: [C copyItem] -> %s", result ? "OK" : "NULL");
-                DebugLog(buf);
-                if (result)
-                {
+                    result = probe;
                     result->setProperOwner(NullHand());
                     result->isEquipped = false;
                     result->isInInventory = false;
                     result->inventorySection = "";
                     result->slotType = ATTACH_NONE;
-                    if (maker) result->manufacturerData = maker;
-                    if (model) result->materialData = model;
-                    result->quality = targetQuality;
+                    snprintf(buf, sizeof(buf), "KU: [weapon reuse probe] lvl=%d q=%.2f",
+                        result->getLevel(), result->quality);
+                    DebugLog(buf);
                 }
+                catch (...) { DebugLog("KU: weapon probe setup exception"); result = NULL; }
+            }
+            else
+            {
+                try
+                {
+                    result = CharWeaponTrampoline::callGenerate(owner, def, maker);
+                    if (result)
+                    {
+                        if (model) result->materialData = model;
+                        if (maker) result->manufacturerData = maker;
+                        result->quality = targetQuality;
+                    }
+                    DebugLog("KU: [weapon fallback generateWeapon]");
+                }
+                catch (...) { DebugLog("KU: weapon generateWeapon exception"); result = NULL; }
+            }
+        }
+        else if (def->type == CROSSBOW)
+        {
+            // Арбалет: создаём новый через фабрику и заменяем старый
+            try
+            {
+                // Вычисляем уровень качества (0-5 -> 0.0-1.0)
+                int gradeIndex = (int)(targetQuality * 5.0f + 0.5f);
+                if (gradeIndex < 0) gradeIndex = 0;
+                if (gradeIndex > 5) gradeIndex = 5;
+                float normalizedQuality = (float)gradeIndex / 5.0f;
+
+                // Создаём новый арбалет через фабрику
+                // def - это определение целевого арбалета (например, рессоробой)
+                // level передаём как normalizedQuality (0.0-1.0)
+                result = ou->theFactory->createItem(def, NullHand(), NULL, NULL, (int)(normalizedQuality * 100), NULL);
+
+                if (result)
+                {
+                    // Устанавливаем грейд арбалета (0-5)
+                    // В структуре Crossbow грейд хранится как целое число
+                    // Попробуем записать в поле quality (нормализованное 0.0-1.0)
+                    result->quality = normalizedQuality;
+
+                    result->setProperOwner(NullHand());
+                    result->isEquipped = false;
+                    result->isInInventory = false;
+                    result->inventorySection = "";
+                    result->slotType = ATTACH_NONE;
+
+                    // Пересчёт статов
+                    try { result->resetAfterCopy(); }
+                    catch (...) {}
+
+                    snprintf(buf, sizeof(buf), "KU: [crossbow createItem] grade=%d q=%.2f def='%s'",
+                        gradeIndex, result->quality, def->name.c_str());
+                    DebugLog(buf);
+                }
+                else
+                {
+                    DebugLog("KU: [crossbow createItem] -> NULL");
+                }
+            }
+            catch (...)
+            {
+                DebugLog("KU: crossbow createItem exception");
+                result = NULL;
             }
         }
         else if (def->type == ARMOUR)
         {
-            GameData* mat = item->materialData;
-            if (!mat)
+            // Броня — через зонд
+            if (probe)
             {
-                lektor<GameData*> mats;
-                ou->gamedata.getDataOfType(mats, MATERIAL_SPECS_CLOTHING);
-                if (mats.size() > 0) mat = mats[0];
+                try
+                {
+                    result = probe;
+                    result->setProperOwner(NullHand());
+                    result->isEquipped = false;
+                    result->isInInventory = false;
+                    result->inventorySection = "";
+                    result->slotType = ATTACH_NONE;
+                    snprintf(buf, sizeof(buf), "KU: [armour reuse probe] lvl=%d q=%.2f",
+                        result->getLevel(), result->quality);
+                    DebugLog(buf);
+                }
+                catch (...) { DebugLog("KU: armour probe setup exception"); result = NULL; }
             }
-            result = ou->theFactory->createItem(def, NullHand(), NULL, mat, level, NULL);
-            if (result) result->quality = targetQuality;
+            else
+            {
+                try
+                {
+                    result = CreateArmourProbe(def, level);
+                    snprintf(buf, sizeof(buf), "KU: [armour fallback probe] -> %s", result ? "OK" : "NULL");
+                    DebugLog(buf);
+                }
+                catch (...) { DebugLog("KU: armour probe exception"); result = NULL; }
+            }
         }
         else
         {
-            result = ou->theFactory->createItem(def, NullHand(), NULL, item->materialData, qty, NULL);
+            // Обычные предметы
+            try
+            {
+                result = ou->theFactory->createItem(def, NullHand(), NULL, item->materialData, qty, NULL);
+            }
+            catch (...) { DebugLog("KU: item createItem exception"); result = NULL; }
         }
 
         if (!result) { DebugLog("KU: result NULL - aborting"); return false; }
 
-        // Удаляем старый предмет
-        owner->inventory->removeItemAutoDestroy(item, qty);
-        snprintf(buf, sizeof(buf), "KU: after remove inv=%u",
-            (unsigned int)owner->inventory->getAllItems().size());
-        DebugLog(buf);
-
-        // Добавляем новый
-        owner->giveItem(result, true, false);
-        size_t invAfter = owner->inventory->getAllItems().size();
-        snprintf(buf, sizeof(buf), "KU: after giveItem inv=%u (before=%u)",
-            (unsigned int)invAfter, (unsigned int)invBefore);
-        DebugLog(buf);
-
-        // Логируем позицию предмета в инвентаре
-        if (result)
+        // Для inplace-модификации (арбалеты) НЕ удаляем и НЕ добавляем
+        if (!modifiedInplace)
         {
-            snprintf(buf, sizeof(buf), "KU: [result] section='%s' pos=(%d,%d)",
-                result->inventorySection.c_str(),
-                result->inventoryPos.x, result->inventoryPos.y);
+            try
+            {
+                owner->inventory->removeItemAutoDestroy(item, qty);
+                snprintf(buf, sizeof(buf), "KU: after remove inv=%u",
+                    (unsigned int)owner->inventory->getAllItems().size());
+                DebugLog(buf);
+            }
+            catch (...) { DebugLog("KU: remove exception"); }
+
+            try
+            {
+                owner->giveItem(result, true, false);
+                size_t invAfter = owner->inventory->getAllItems().size();
+                snprintf(buf, sizeof(buf), "KU: after giveItem inv=%u (before=%u)",
+                    (unsigned int)invAfter, (unsigned int)invBefore);
+                DebugLog(buf);
+            }
+            catch (...) { DebugLog("KU: giveItem exception"); }
+        }
+        else
+        {
+            // Для inplace-модификации (арбалеты) обновляем UI
+            snprintf(buf, sizeof(buf), "KU: [inplace done] inv=%u",
+                (unsigned int)owner->inventory->getAllItems().size());
             DebugLog(buf);
+
+            // Принудительное обновление инвентаря
+            try
+            {
+                if (owner->inventory)
+                {
+                    owner->inventory->notifyModified();
+                    DebugLog("KU: inventory notified");
+                }
+            }
+            catch (...) { DebugLog("KU: notifyModified exception"); }
         }
 
         DebugLog("KU: done");
