@@ -458,19 +458,44 @@ void GameBridge::CollectTargets(float priceMin, const char* nameFilter, std::vec
                 {
                     for (int g = 0; g < NUM_CROSSBOW_GRADES; ++g)
                     {
-                        float sp = (float)basePrice * CROSSBOW_GRADES[g].priceMult;
-                        if (sp <= 0.0f || sp < priceMin) continue;
+                        int gradeIndex = CROSSBOW_GRADES[g].gradeIndex;  // 0-5
+                        int level = gradeIndex * 20;  // 0, 20, 40, 60, 80, 100
+
+                        // Создаём зонд арбалета с нужным уровнем
+                        Item* probe = NULL;
+                        try
+                        {
+                            probe = ou->theFactory->createItem(d, NullHand(), NULL, NULL, level, NULL);
+                            if (probe)
+                            {
+                                // Устанавливаем грейд арбалета (0-5)
+                                probe->quality = (float)gradeIndex / 5.0f;
+                                try { probe->resetAfterCopy(); }
+                                catch (...) {}
+                            }
+                        }
+                        catch (...) { probe = NULL; }
+
+                        // Берём цену из зонда
+                        int wp = probe ? probe->getValueSingle(true) : -1;
+                        float sp = (wp > 0) ? (float)wp : (float)basePrice * CROSSBOW_GRADES[g].priceMult;
+
+                        if (sp <= 0.0f || sp < priceMin)
+                        {
+                            if (probe) ou->destroy(probe, false, "KU");
+                            continue;
+                        }
 
                         TargetEntry e;
                         e.def = d;
                         e.price = sp;
-                        e.quality = (float)CROSSBOW_GRADES[g].gradeIndex / 5.0f;  // нормализуем 0-5 в 0.0-1.0
+                        e.quality = (float)gradeIndex / 5.0f;
                         e.model = NULL;
-                        e.maker = NULL;  // у арбалетов нет производителей
+                        e.maker = NULL;
                         e.gradeName = CROSSBOW_GRADES[g].name;
                         e.makerName = "";
                         e.basePrice = basePrice;
-                        e.probe = NULL;
+                        e.probe = probe;  // <-- зонд для переиспользования
                         out.push_back(e);
                     }
                 }
